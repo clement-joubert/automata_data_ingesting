@@ -4,3 +4,6 @@
 [submodule "third_party/automata_crosshair"]
 	path = third_party/automata_crosshair
 	url = git@github.com:minstudio/automata_crosshair.git
+[submodule "third_party/mqtt_client_tutorial"]
+	path = third_party/mqtt_client_tutorial
+	url = https://github.com/GDqbrobotics/mqtt_client_tutorial.git
