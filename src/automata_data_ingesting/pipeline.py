@@ -22,12 +22,12 @@ def main(argv=None) -> int:
     parser.add_argument("--crosshair-python", help="Python with Crosshair dependencies.")
     parser.add_argument("--photogrammetry-repo", type=Path)
     parser.add_argument("--crosshair-repo", type=Path)
-    parser.add_argument("--path-dark", type=Path)
-    parser.add_argument("--path-correction-matrix", type=Path)
+    parser.add_argument("--photogrammetry-config", type=Path,
+                        help="Default: <project>/photogrammetry.yaml if present.")
     parser.add_argument("--grid-size", type=int, default=256)
     parser.add_argument("--ray-batch-size", type=int, default=64)
     parser.add_argument("--overwrite", action="store_true",
-                        help="Recompute images and HSI results; does not overwrite remote files.")
+                        help="Recompute photogrammetry and HSI results; does not overwrite remote files.")
     args = parser.parse_args(argv)
 
     def python_path(value):
@@ -54,10 +54,8 @@ def main(argv=None) -> int:
             command += ["--repo", str(repo.expanduser().resolve())]
         if args.overwrite:
             command.append("--overwrite")
-    for option, path in (("--path-dark", args.path_dark),
-                         ("--path-correction-matrix", args.path_correction_matrix)):
-        if path:
-            photo += [option, str(path.expanduser().resolve())]
+    if args.photogrammetry_config:
+        photo += ["--config", str(args.photogrammetry_config.expanduser().resolve())]
     upload = [*base, "automata_data_ingesting.uploading", project.name,
               "--data-root", str(project.parent), "--config", str(config)]
     if args.ask_password:
@@ -86,15 +84,7 @@ def main(argv=None) -> int:
             if step == 1:
                 print(f"Export batch '{project.name}' under {project.parent}, then close the UI.", flush=True)
             else:
-                objects = project_objects(project)
-                if step == 2:
-                    for obj in objects:
-                        path = obj / "photogrammetry/processed_data/config.yaml"
-                        if not path.is_file():
-                            raise ValueError(
-                                f"Missing {path}. Run automata-photogrammetry --path_project "
-                                f'"{project}" --setup-only, edit the configs, then resume with --from-step 2.'
-                            )
+                project_objects(project)
             subprocess.run(command, check=True)
             if step == 1:
                 # Closing the UI without exporting must not start processing.

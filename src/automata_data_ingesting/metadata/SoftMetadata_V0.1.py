@@ -44,6 +44,8 @@ from tkinter import ttk, messagebox, filedialog
 
 APP_TITLE = "SoftMetadata - AUTOMATA / ALTAG3D"
 APP_VERSION = "1.2"
+# Printed with the project folder after each export with folder tree.
+PROJECT_MARK = "AUTOMATA_PROJECT="
 
 NS = "https://altag3d.huma-num.fr/data"
 XSI_NS = "https://www.w3.org/2001/XMLSchema-instance"
@@ -2070,6 +2072,8 @@ class BatchMetadataApp:
             self.default_dir = os.path.dirname(path)
             self._refresh_status()
             if with_tree:
+                # Read by automata-nodes to find the project it has to serve.
+                print(f"{PROJECT_MARK}{target_dir}", flush=True)
                 messagebox.showinfo("Export successful",
                     f"Project folder and folder tree created.\n"
                     f"XML file exported:\n{path}\n\n"

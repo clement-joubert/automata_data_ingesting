@@ -1,13 +1,18 @@
-"""Color balance RAW acquisitions, then run the external reconstruction CLI."""
+"""Reconstruct the objects of a project with automata_photogrammetry.
+
+Calls `photogrammetry run` of the external package (third_party submodule or
+sibling checkout) on every object of the SoftMetadata XML, in order. Image
+preparation (HDR merge, color calibration) is its first stage. The settings
+come from <project>/photogrammetry.yaml, or --config.
+"""
 
 import argparse
-import math
 from pathlib import Path
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-from .color_balance import color_balance
+STAGES = ["prepare", "sparse", "box", "dense", "mesh", "texture", "export"]
 
 
 def default_repo() -> Path:
@@ -45,72 +50,52 @@ def main(argv=None) -> int:
                         help="External automata_photogrammetry repo (default: sibling, then submodule).")
     parser.add_argument("--python", default=sys.executable,
                         help="Python executable with the photogrammetry dependencies installed.")
-    parser.add_argument("--path-correction-matrix", type=Path,
-                        help="Default: ColorCalib.txt in the external repo.")
-    parser.add_argument("--path-dark", type=Path)
-    parser.add_argument("--saturation-threshold", type=float, default=4096)
-    parser.add_argument("--overwrite", action="store_true",
-                        help="Replace existing corrected images and their JSON sidecars.")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--color-only", action="store_true")
-    mode.add_argument("--reconstruct-only", action="store_true")
-    mode.add_argument("--setup-only", action="store_true",
-                      help="Create upstream per-object configs for editing, then exit.")
+    parser.add_argument("--config", type=Path, help="Default: <project>/photogrammetry.yaml if present.")
+    parser.add_argument("--object", help="Process one XML-listed object (default: all).")
+    parser.add_argument("--until", choices=STAGES, help="Last stage to run (default: export).")
+    parser.add_argument("--from", dest="from_stage", choices=STAGES[1:], help="Run this stage again, and the next ones.")
+    parser.add_argument("--overwrite", action="store_true", help="Delete previous results and start again.")
     args = parser.parse_args(argv)
 
     try:
         project = args.path_project.expanduser().resolve(strict=True)
         repo = args.repo.expanduser().resolve(strict=True)
+        if not (repo / "automata_photogrammetry/cli.py").is_file():
+            raise ValueError(f"Not an automata_photogrammetry checkout: {repo}")
         objects = project_objects(project)
-        if not (repo / "main.py").is_file():
-            raise ValueError(f"Missing photogrammetry entry point: {repo / 'main.py'}")
-        # Resolve relative user paths before changing cwd to the external repo.
+        if args.object:
+            objects = [obj for obj in objects if obj.name == args.object]
+            if not objects:
+                raise ValueError(f"Object {args.object!r} is not listed in the project XML.")
+        for obj in objects:
+            raw = obj / "photogrammetry/raw_data"
+            if not raw.is_dir() or not any(raw.glob("*.json")):
+                raise ValueError(f"Expected RAW files with JSON sidecars in {raw}")
+
+        # Keep a venv's executable path; resolve() could follow its symlink
+        # to the system interpreter and lose the virtual environment.
         python = args.python
         if Path(python).expanduser().is_file():
-            # Keep a venv's executable path; resolve() could follow its symlink
-            # to the system interpreter and lose the virtual environment.
             python = str(Path(python).expanduser().absolute())
-        command = [python, "main.py", "--path_project", str(project)]
-        if args.setup_only:
-            subprocess.run(command + ["--setup_only"], cwd=repo, check=True)
-            return 0
-
-        if not args.reconstruct_only:
-            matrix = (args.path_correction_matrix or repo / "ColorCalib.txt").expanduser().resolve(strict=True)
-            dark = args.path_dark.expanduser().resolve(strict=True) if args.path_dark else None
-            if not matrix.is_file() or (dark is not None and not dark.is_file()):
-                raise ValueError("Correction matrix and dark frame must be files.")
-            if not math.isfinite(args.saturation_threshold) or args.saturation_threshold <= 0:
-                raise ValueError("Saturation threshold must be positive and finite.")
-            # Check all objects before writing any corrected images.
-            for obj in objects:
-                raw = obj / "photogrammetry/raw_data"
-                if not raw.is_dir() or not any(raw.glob("*.json")):
-                    raise ValueError(f"Expected RAW files with JSON sidecars in {raw}")
-            for obj in objects:
-                print(f"Color balancing {obj.name}", flush=True)
-                color_balance(
-                    obj / "photogrammetry/raw_data",
-                    obj / "photogrammetry/processed_data",
-                    repo=repo, python=python, matrix=matrix, dark=dark,
-                    saturation_threshold=args.saturation_threshold,
-                    overwrite=args.overwrite,
-                )
-
-        if not args.color_only:
-            for obj in objects:
-                images = obj / "photogrammetry/processed_data/images"
-                if not images.is_dir() or sum(
-                    p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
-                    and not p.name.lower().endswith(".mask.png") for p in images.rglob("*")
-                ) < 2:
-                    raise ValueError(f"At least two corrected photographs are required in {images}")
-                config = obj / "photogrammetry/processed_data/config.yaml"
-                if not config.is_file():
-                    raise ValueError(f"Missing {config}. Run --setup-only and edit calibration/box paths first.")
-            subprocess.run(command, cwd=repo, check=True)
+        command = [python, "-m", "automata_photogrammetry"]
+        if args.config:
+            command += ["--config", str(args.config.expanduser().resolve(strict=True))]
+        options = []
+        if args.until:
+            options += ["--until", args.until]
+        if args.from_stage:
+            options += ["--from", args.from_stage]
+        if args.overwrite:
+            options.append("--restart")
+        for obj in objects:
+            print(f"Reconstructing {obj.name}", flush=True)
+            subprocess.run([*command, "run", str(obj), *options], cwd=repo, check=True)
     except (OSError, ValueError, ET.ParseError) as error:
         parser.exit(1, f"ERROR: {error}\n")
     except subprocess.CalledProcessError as error:
         parser.exit(1, f"ERROR: Photogrammetry command failed (exit {error.returncode}). See output above.\n")
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -57,8 +57,8 @@ For a **new project**, create the tree first:
 automata-pipeline --path_project data/20261019_QB1stTEST --to-step 1
 ```
 
-Add the acquisition files, then create and edit the per-object photogrammetry
-configs as described in step 2. Resume when the inputs are ready:
+Add the acquisition files and `photogrammetry.yaml` (see step 2). Resume when
+the inputs are ready:
 
 ```bash
 automata-pipeline --path_project data/20261019_QB1stTEST --from-step 2 --ask-password
@@ -66,10 +66,46 @@ automata-pipeline --path_project data/20261019_QB1stTEST --from-step 2 --ask-pas
 
 Use `--from-step 3` to resume at HSI processing, or `--to-step 3` to stop before
 uploading. `--config` defaults to `configs/sftp.toml` and is required for uploads.
-Pass `--path-dark` and `--path-correction-matrix` as needed. Separate environments
+Pass `--photogrammetry-config` to use another photogrammetry settings file. Separate environments
 can be selected with `--metadata-python`, `--photogrammetry-python`, and
 `--crosshair-python`. The individual commands below remain available.
 You can also run `python -m automata_data_ingesting`.
+
+## Run with the AUTOMATA orchestrator
+
+The machine is driven by the [AUTOMATA orchestrator](https://github.com/GDqbrobotics/Automata_Project_Orchestrator).
+Three MQTT nodes serve all the objects of a project:
+
+| Node | Orchestrator subsystem | Role |
+| --- | --- | --- |
+| photogrammetry (`photogrammetry node`) | `imaging_3di` | Waits for the images of the scan, then reconstructs in the background |
+| camera (VimbaX client) | — (driven by robot 2) | Writes the images in `<object>/photogrammetry/raw_data/` |
+| crosshair (`ai_analysis_service.py`) | `ai_analysis` | Waits for the mesh, then publishes the XRF/Raman points |
+
+```bash
+python -m pip install -e ".[processing,orchestrator]"
+python launch_gui.py      # in the orchestrator repo
+automata-nodes            # in this repo
+```
+
+`automata-nodes` first opens the metadata UI: fill it in, use **Export XML +
+folders** (under `data/`), then close the UI. The nodes then start on the
+exported project. To serve an existing project, skip the UI with
+`--path_project data/20261019_QB1stTEST`.
+
+Then set `imaging_3di` and `ai_analysis` to REAL in the GUI (simulation mode)
+and press Start. `Ctrl+C` stops the nodes. Options: `--broker`, `--port`,
+`--camera-device sim|real`, `--photogrammetry-config`, and one Python per node
+(`--metadata-python` with Tkinter, `--photogrammetry-python`, `--camera-python`
+with vmbpy, `--crosshair-python`).
+
+The orchestrator names an object by its vision id, the project by the
+SoftMetadata names. Each node replaces the id of the commands it receives by
+the name, and puts the id back in what it reports (points, camera status), so
+the orchestrator only sees its own ids. **Each new id takes the next XML
+object**, so put the objects in the box in the XML order. The table is
+`<project>/object_ids.json`; edit it to fix a wrong match. No restart is
+needed between objects.
 
 ## Step 1: Generate the data tree and metadata
 
@@ -100,38 +136,23 @@ for the updated UI.
 
 ## Step 2: Launch photogrammetry
 
-**Requirements:** `automata_photogrammetry` dependencies and COLMAP/OpenMVS.
-The sibling repo is used by default, falling back to the bundled submodule.
-Use `--repo` or `--python` to select another checkout or processing environment.
+**Requirements:** the `automata_photogrammetry` dependencies and COLMAP/OpenMVS.
+The sibling repo is used by default, falling back to the bundled submodule
+(branch `codex-refactor`). Use `--repo` or `--python` to select another
+checkout or processing environment.
 
-Put camera RAW files and matching JSON sidecars in `photogrammetry/raw_data/`.
-
-**Configure:** Create the per-object configurations:
-
-```bash
-automata-photogrammetry --path_project data/20261019_QB1stTEST --setup-only
-```
-
-Edit `photogrammetry/processed_data/config.yaml` for each object: set calibration,
-bounding-box paths, and robot poses. Relative paths start at `processed_data`;
-use `robot_poses.metadata_dir: images` for copied sidecars.
-The generated template includes machine-specific paths; edit it before processing.
-
-**Run:**
+Put the camera RAW files and their JSON sidecars in `photogrammetry/raw_data/`.
+Settings (calibration, bounding box, HDR, color profile) are read from
+`<project>/photogrammetry.yaml`, or from `--config`; see the
+[photogrammetry README](third_party/automata_photogrammetry/README.md).
 
 ```bash
-automata-photogrammetry \
-  --path_project data/20261019_QB1stTEST \
-  --path-dark /path/to/color_calibration.raw
+automata-photogrammetry --path_project data/20261019_QB1stTEST
 ```
 
-**Output:** Color balancing writes PNGs and JSONs to `processed_data/images/`, then reconstruction
-produces `processed_data/textured_mesh.glb`. The matrix defaults to the external
-repo's `ColorCalib.txt`; saturation defaults to `4096`. Use
-`--path-correction-matrix` to change the matrix. Omitting `--path-dark` disables
-dark-frame correction.
-
-Use `--color-only`, `--reconstruct-only`, or `--overwrite` as needed.
+**Output:** `processed_data/textured_mesh.glb`, `mesh.ply` and `mesh.frame.json`.
+Use `--object NAME` for one object, `--until STAGE` / `--from STAGE` to run part
+of the stages, and `--overwrite` to start again from scratch.
 
 ## Step 3: Launch HSI registration and point calculation
 

@@ -1,1 +1,1 @@
-"""Run the external AUTOMATA color and photogrammetry tools."""
+"""Run the external AUTOMATA photogrammetry tool."""
